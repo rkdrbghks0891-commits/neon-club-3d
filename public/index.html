@@ -1,0 +1,1158 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NEON LOUNGE 3D - 실시간 멀티플레이 소셜 클럽</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    :root {
+      --bg-dark: #070711;
+      --panel-bg: rgba(14, 14, 28, 0.76);
+      --border-glow: rgba(255, 62, 165, 0.35);
+      --neon-pink: #ff3ea5;
+      --neon-cyan: #00f0ff;
+      --neon-purple: #9d4edd;
+      --text-main: #f4f4fb;
+      --text-sub: #a0a3bd;
+    }
+
+    * {
+      box-sizing: border-box; margin: 0; padding: 0;
+      font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+
+    body {
+      background: var(--bg-dark); color: var(--text-main);
+      overflow: hidden; width: 100vw; height: 100vh; user-select: none;
+    }
+
+    #canvas-container { position: fixed; inset: 0; z-index: 1; }
+    #labels-layer { position: fixed; inset: 0; pointer-events: none; z-index: 2; overflow: hidden; }
+
+    .avatar-label {
+      position: absolute; transform: translate(-50%, -100%);
+      display: flex; flex-direction: column; align-items: center; gap: 4px;
+    }
+
+    .speech-bubble {
+      background: rgba(15, 15, 30, 0.92); border: 1px solid var(--neon-cyan);
+      color: #fff; padding: 5px 10px; border-radius: 12px; font-size: 12px;
+      max-width: 190px; text-align: center; word-break: keep-all;
+      box-shadow: 0 0 12px rgba(0, 240, 255, 0.3); animation: popIn 0.2s ease-out;
+    }
+
+    .emote-bubble { font-size: 24px; animation: floatUp 1.8s ease-out forwards; }
+
+    .name-tag {
+      background: rgba(10, 10, 22, 0.8); backdrop-filter: blur(6px);
+      border: 1px solid rgba(255, 255, 255, 0.18); padding: 3px 9px; border-radius: 20px;
+      font-size: 11px; font-weight: 600; display: flex; align-items: center; gap: 5px; white-space: nowrap;
+    }
+    .name-tag .dot { width: 7px; height: 7px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 6px #4ade80; }
+    .name-tag .dot.npc { background: #94a3b8; box-shadow: none; }
+    .name-tag.me { border-color: var(--neon-cyan); color: var(--neon-cyan); }
+
+    .zone-label {
+      position: absolute; transform: translate(-50%, -50%);
+      color: rgba(255, 255, 255, 0.68); font-size: 11px; font-weight: 700;
+      text-shadow: 0 0 8px var(--neon-pink); background: rgba(0, 0, 0, 0.45);
+      padding: 3px 8px; border-radius: 6px; border: 1px solid rgba(255, 62, 165, 0.25);
+    }
+
+    #hud { position: fixed; inset: 0; z-index: 10; pointer-events: none; display: none; }
+    #hud > * { pointer-events: auto; }
+
+    .top-bar {
+      position: absolute; top: 16px; left: 16px; right: 16px;
+      display: flex; justify-content: space-between; align-items: center; pointer-events: none;
+    }
+    .top-bar > * { pointer-events: auto; }
+
+    .brand-pill {
+      background: var(--panel-bg); backdrop-filter: blur(12px);
+      border: 1px solid var(--border-glow); padding: 10px 18px; border-radius: 16px;
+      display: flex; align-items: center; gap: 14px;
+    }
+    .brand-title {
+      font-weight: 800; font-size: 16px;
+      background: linear-gradient(90deg, var(--neon-pink), var(--neon-cyan));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .live-badge {
+      display: flex; align-items: center; gap: 6px; font-size: 12px; color: #4ade80;
+      background: rgba(74, 222, 128, 0.12); padding: 4px 10px; border-radius: 20px;
+      border: 1px solid rgba(74, 222, 128, 0.3);
+    }
+    .live-dot { width: 7px; height: 7px; background: #4ade80; border-radius: 50%; animation: pulse 1.4s infinite; }
+
+    .top-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .btn-glass {
+      background: var(--panel-bg); backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.15); color: var(--text-main);
+      padding: 9px 14px; border-radius: 12px; font-size: 13px; font-weight: 600; cursor: pointer; transition: 0.2s;
+    }
+    .btn-glass:hover { border-color: var(--neon-cyan); box-shadow: 0 0 15px rgba(0, 240, 255, 0.25); }
+    .btn-glass.active { background: rgba(255, 62, 165, 0.22); border-color: var(--neon-pink); color: #ff9ed2; }
+
+    .chat-panel {
+      position: absolute; bottom: 16px; left: 16px;
+      width: 370px; max-width: calc(100vw - 32px); height: 330px;
+      background: var(--panel-bg); backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 18px;
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .chat-tabs { display: flex; border-bottom: 1px solid rgba(255, 255, 255, 0.1); background: rgba(0, 0, 0, 0.25); }
+    .chat-tab {
+      flex: 1; padding: 10px; font-size: 12px; font-weight: 700;
+      color: var(--text-sub); background: none; border: none; cursor: pointer; position: relative;
+    }
+    .chat-tab.active { color: #fff; background: rgba(255, 255, 255, 0.05); }
+    .chat-tab.active::after {
+      content: ''; position: absolute; bottom: 0; left: 0; right: 0; height: 2px;
+      background: linear-gradient(90deg, var(--neon-pink), var(--neon-cyan));
+    }
+    .chat-badge {
+      background: var(--neon-pink); color: #fff; font-size: 10px;
+      padding: 1px 6px; border-radius: 10px; margin-left: 5px; display: none;
+    }
+    .chat-messages { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+    .msg-system { font-size: 11.5px; color: var(--neon-cyan); background: rgba(0, 240, 255, 0.08); padding: 5px 9px; border-radius: 8px; text-align: center; }
+    .msg-sender { font-weight: 700; margin-right: 6px; color: #f9a8d4; cursor: pointer; }
+    .msg-sender.me { color: var(--neon-cyan); }
+
+    .quick-icebreakers { display: flex; gap: 6px; padding: 6px 10px; overflow-x: auto; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+    .quick-icebreakers::-webkit-scrollbar { display: none; }
+    .ice-chip {
+      white-space: nowrap; font-size: 11px; background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12); color: var(--text-sub);
+      padding: 4px 9px; border-radius: 12px; cursor: pointer;
+    }
+    .ice-chip:hover { color: #fff; border-color: var(--neon-pink); }
+
+    .chat-input-row { display: flex; padding: 10px; gap: 8px; border-top: 1px solid rgba(255, 255, 255, 0.1); background: rgba(0, 0, 0, 0.3); }
+    .chat-input-row input {
+      flex: 1; background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 10px; padding: 8px 12px; color: #fff; font-size: 13px; outline: none;
+    }
+    .btn-send {
+      background: linear-gradient(135deg, var(--neon-pink), var(--neon-purple));
+      border: none; color: #fff; padding: 0 14px; border-radius: 10px; font-weight: 700; cursor: pointer;
+    }
+
+    .users-panel {
+      position: absolute; top: 76px; right: 16px; width: 270px;
+      max-height: calc(100vh - 170px); background: var(--panel-bg);
+      backdrop-filter: blur(14px); border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 18px; display: flex; flex-direction: column; overflow: hidden;
+    }
+    .panel-header { padding: 12px 14px; font-size: 13px; font-weight: 700; border-bottom: 1px solid rgba(255, 255, 255, 0.1); display: flex; justify-content: space-between; }
+    .users-list { overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+    .user-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 8px 10px; border-radius: 12px; background: rgba(255, 255, 255, 0.04);
+      border: 1px solid transparent; cursor: pointer; transition: 0.2s;
+    }
+    .user-row:hover { background: rgba(255, 255, 255, 0.09); border-color: rgba(255, 62, 165, 0.4); }
+    .user-row-left { display: flex; align-items: center; gap: 9px; }
+    .user-avatar-dot { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; color: #000; }
+    .user-meta { display: flex; flex-direction: column; }
+    .user-name { font-size: 12.5px; font-weight: 700; }
+    .user-sub { font-size: 10.5px; color: var(--text-sub); }
+    .tag-live { font-size: 9px; font-weight: 800; color: #4ade80; background: rgba(74, 222, 128, 0.15); padding: 1px 5px; border-radius: 6px; margin-left: 4px; }
+    .tag-dating { font-size: 10px; color: #ff85c0; background: rgba(255, 62, 165, 0.15); padding: 2px 6px; border-radius: 8px; border: 1px solid rgba(255, 62, 165, 0.3); }
+
+    .bottom-center-bar { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; }
+    .emote-bar { background: var(--panel-bg); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.15); padding: 6px 10px; border-radius: 30px; display: flex; gap: 8px; }
+    .emote-btn { background: rgba(255, 255, 255, 0.08); border: none; width: 36px; height: 36px; border-radius: 50%; font-size: 18px; cursor: pointer; transition: 0.2s; }
+    .emote-btn:hover { transform: scale(1.18); background: rgba(255, 62, 165, 0.3); }
+    .controls-hint { font-size: 11px; color: rgba(255, 255, 255, 0.55); background: rgba(0, 0, 0, 0.45); padding: 4px 12px; border-radius: 20px; }
+
+    .profile-card {
+      position: absolute; bottom: 16px; right: 16px; width: 280px;
+      background: rgba(16, 14, 34, 0.94); backdrop-filter: blur(16px);
+      border: 1px solid var(--neon-pink); border-radius: 20px; padding: 16px;
+      box-shadow: 0 0 30px rgba(255, 62, 165, 0.25); display: none; animation: popIn 0.2s ease-out;
+    }
+    .profile-card-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
+    .close-btn { background: none; border: none; color: var(--text-sub); font-size: 18px; cursor: pointer; }
+    .compat-badge { display: inline-block; font-size: 11px; font-weight: 700; color: #fde047; background: rgba(253, 224, 71, 0.14); padding: 3px 8px; border-radius: 10px; margin-bottom: 8px; }
+    .profile-tags { display: flex; flex-wrap: wrap; gap: 5px; margin: 10px 0; }
+    .profile-tag { font-size: 11px; background: rgba(255, 255, 255, 0.08); padding: 3px 8px; border-radius: 8px; color: #d8b4fe; }
+    .profile-actions { display: flex; gap: 8px; margin-top: 12px; }
+
+    .btn-primary {
+      flex: 1; background: linear-gradient(135deg, var(--neon-pink), #7c3aed);
+      border: none; color: #fff; padding: 10px; border-radius: 12px; font-size: 12.5px; font-weight: 700; cursor: pointer;
+    }
+    .btn-secondary {
+      background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.15);
+      color: #fff; padding: 10px 12px; border-radius: 12px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+    }
+
+    #date-request-modal {
+      position: fixed; inset: 0; z-index: 120;
+      background: rgba(5, 5, 15, 0.65); backdrop-filter: blur(6px);
+      display: none; align-items: center; justify-content: center;
+    }
+    .request-box {
+      width: 340px; background: rgba(18, 16, 38, 0.96);
+      border: 1px solid var(--neon-pink); border-radius: 22px;
+      padding: 22px; text-align: center; box-shadow: 0 0 40px rgba(255, 62, 165, 0.35);
+      animation: popIn 0.25s ease-out;
+    }
+
+    #entry-modal {
+      position: fixed; inset: 0; z-index: 100;
+      background: radial-gradient(circle at center, rgba(35, 10, 55, 0.85), rgba(5, 5, 14, 0.96));
+      backdrop-filter: blur(12px); display: flex; align-items: center; justify-content: center; padding: 20px;
+    }
+    .entry-box {
+      width: 430px; max-width: 100%; background: rgba(18, 18, 36, 0.92);
+      border: 1px solid rgba(255, 62, 165, 0.45); border-radius: 24px; padding: 28px;
+      box-shadow: 0 0 60px rgba(255, 62, 165, 0.22);
+    }
+    .entry-title {
+      font-size: 26px; font-weight: 900; text-align: center;
+      background: linear-gradient(90deg, #ff3ea5, #00f0ff);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; margin-bottom: 6px;
+    }
+    .entry-desc { font-size: 13px; color: var(--text-sub); text-align: center; margin-bottom: 22px; line-height: 1.5; }
+    .form-group { margin-bottom: 16px; }
+    .form-label { display: block; font-size: 12px; font-weight: 700; color: #d1d5db; margin-bottom: 6px; }
+    .form-input, .form-select {
+      width: 100%; background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 12px; padding: 11px 14px; color: #fff; font-size: 14px; outline: none;
+    }
+    .form-select option { background: #141428; color: #fff; }
+    .color-picker { display: flex; gap: 10px; }
+    .color-swatch { width: 32px; height: 32px; border-radius: 50%; cursor: pointer; border: 2px solid transparent; transition: 0.2s; }
+    .color-swatch.selected { border-color: #fff; transform: scale(1.15); box-shadow: 0 0 12px currentColor; }
+    .tag-grid { display: flex; flex-wrap: wrap; gap: 7px; }
+    .interest-chip {
+      font-size: 12px; padding: 6px 11px; border-radius: 20px;
+      background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.12);
+      cursor: pointer; color: var(--text-sub);
+    }
+    .interest-chip.selected { background: rgba(255, 62, 165, 0.25); border-color: var(--neon-pink); color: #fff; }
+
+    #toast-container {
+      position: fixed; top: 74px; left: 50%; transform: translateX(-50%);
+      z-index: 150; display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+    }
+    .toast {
+      background: rgba(20, 16, 40, 0.94); border: 1px solid var(--neon-cyan);
+      padding: 10px 18px; border-radius: 14px; font-size: 13px; font-weight: 600;
+      box-shadow: 0 8px 25px rgba(0, 0, 0, 0.5); animation: popIn 0.25s ease-out;
+    }
+
+    @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(0.8); } }
+    @keyframes popIn { from { opacity: 0; transform: translateY(8px) scale(0.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    @keyframes floatUp { 0% { opacity: 1; transform: translateY(0) scale(0.8); } 50% { opacity: 1; transform: translateY(-18px) scale(1.2); } 100% { opacity: 0; transform: translateY(-38px) scale(1); } }
+
+    @media (max-width: 820px) {
+      .users-panel, .bottom-center-bar { display: none; }
+      .chat-panel { width: calc(100vw - 32px); height: 240px; }
+    }
+  </style>
+</head>
+<body>
+
+  <div id="canvas-container"></div>
+  <div id="labels-layer"></div>
+  <div id="toast-container"></div>
+
+  <!-- 입장 모달 -->
+  <div id="entry-modal">
+    <div class="entry-box">
+      <div class="entry-title">NEON LOUNGE 3D</div>
+      <p class="entry-desc">
+        실시간 멀티플레이 3D 오픈 월드 소셜 클럽.<br/>
+        마음이 통하는 상대와 VIP 테이블에서 1:1 소개팅을 즐겨보세요.
+      </p>
+
+      <div class="form-group">
+        <label class="form-label">닉네임</label>
+        <input id="input-nickname" class="form-input" type="text" placeholder="예: 새벽감성" maxlength="10" />
+      </div>
+
+      <div class="form-group" style="display:flex; gap:10px;">
+        <div style="flex:1;">
+          <label class="form-label">MBTI</label>
+          <select id="input-mbti" class="form-select">
+            <option value="ENFP">ENFP</option><option value="INFJ">INFJ</option>
+            <option value="ENTP">ENTP</option><option value="ISFP">ISFP</option>
+            <option value="INTJ">INTJ</option><option value="ESFJ">ESFJ</option>
+            <option value="ISTP">ISTP</option><option value="ENFJ">ENFJ</option>
+          </select>
+        </div>
+        <div style="flex:1.4;">
+          <label class="form-label">한 줄 소개</label>
+          <input id="input-bio" class="form-input" type="text" placeholder="가벼운 수다 환영!" maxlength="24" />
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">아바타 네온 컬러</label>
+        <div class="color-picker" id="color-picker">
+          <div class="color-swatch selected" data-color="#00f0ff" style="background:#00f0ff;"></div>
+          <div class="color-swatch" data-color="#ff3ea5" style="background:#ff3ea5;"></div>
+          <div class="color-swatch" data-color="#a855f7" style="background:#a855f7;"></div>
+          <div class="color-swatch" data-color="#4ade80" style="background:#4ade80;"></div>
+          <div class="color-swatch" data-color="#facc15" style="background:#facc15;"></div>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">관심사 (최대 3개)</label>
+        <div class="tag-grid">
+          <div class="interest-chip selected">#소개팅환영</div>
+          <div class="interest-chip">#음악/디제잉</div>
+          <div class="interest-chip">#칵테일/와인</div>
+          <div class="interest-chip">#새벽수다</div>
+          <div class="interest-chip">#MBTI토크</div>
+          <div class="interest-chip">#게임/영화</div>
+        </div>
+      </div>
+
+      <button id="btn-enter-club" class="btn-primary" style="width:100%; padding:13px; font-size:15px;">
+        ✨ 클럽 입장하기
+      </button>
+    </div>
+  </div>
+
+  <!-- 1:1 소개팅 요청 수신 팝업 -->
+  <div id="date-request-modal">
+    <div class="request-box">
+      <div style="font-size:32px; margin-bottom:8px;">💌</div>
+      <h3 id="req-title" style="margin-bottom:8px; font-size:17px;">1:1 소개팅 신청이 왔어요!</h3>
+      <p id="req-desc" style="font-size:13px; color:var(--text-sub); margin-bottom:18px; line-height:1.5;"></p>
+      <div style="display:flex; gap:10px;">
+        <button id="req-decline" class="btn-secondary" style="flex:1;">정중히 거절</button>
+        <button id="req-accept" class="btn-primary" style="flex:1;">💖 수락하고 대화</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 메인 HUD -->
+  <div id="hud">
+    <div class="top-bar">
+      <div class="brand-pill">
+        <span class="brand-title">NEON LOUNGE 3D</span>
+        <div class="live-badge">
+          <span class="live-dot"></span>
+          <span id="online-count">접속 중...</span>
+        </div>
+      </div>
+
+      <div class="top-controls">
+        <button id="btn-dating-mode" class="btn-glass active">💘 소개팅 대기 ON</button>
+        <button id="btn-tp-vip" class="btn-glass">🥂 VIP 테이블 이동</button>
+        <button id="btn-music" class="btn-glass">🎵 클럽 사운드 OFF</button>
+      </div>
+    </div>
+
+    <div class="chat-panel">
+      <div class="chat-tabs">
+        <button class="chat-tab active" data-tab="global">🔊 전체 클럽 채팅</button>
+        <button class="chat-tab" data-tab="private">
+          💌 1:1 소개팅 대화 <span id="private-badge" class="chat-badge">0</span>
+        </button>
+      </div>
+
+      <div id="chat-messages-global" class="chat-messages"></div>
+      <div id="chat-messages-private" class="chat-messages" style="display:none;">
+        <div class="msg-system">
+          아직 매칭된 상대가 없습니다.<br/>3D 공간의 아바타를 클릭해 <b>1:1 소개팅</b>을 신청해보세요!
+        </div>
+      </div>
+
+      <div class="quick-icebreakers">
+        <span class="ice-chip">안녕하세요! 오늘 분위기 좋네요 ✨</span>
+        <span class="ice-chip">혹시 지금 대화 가능하신가요?</span>
+        <span class="ice-chip">VIP 테이블에서 잠깐 얘기할래요? 🥂</span>
+        <span class="ice-chip">MBTI가 어떻게 되세요?</span>
+      </div>
+
+      <div class="chat-input-row">
+        <input id="chat-input" type="text" placeholder="전체 채팅에 말 걸기..." autocomplete="off" />
+        <button id="btn-send-chat" class="btn-send">전송</button>
+      </div>
+    </div>
+
+    <div class="users-panel">
+      <div class="panel-header">
+        <span>현재 접속자</span>
+        <span style="font-size:11px; color:var(--text-sub);">클릭해 프로필 보기</span>
+      </div>
+      <div id="users-list" class="users-list"></div>
+    </div>
+
+    <div class="bottom-center-bar">
+      <div class="emote-bar">
+        <button class="emote-btn" data-emote="💃">💃</button>
+        <button class="emote-btn" data-emote="👋">👋</button>
+        <button class="emote-btn" data-emote="💖">💖</button>
+        <button class="emote-btn" data-emote="🥂">🥂</button>
+        <button class="emote-btn" data-emote="😂">😂</button>
+      </div>
+      <div class="controls-hint">
+        이동: WASD / 방향키 &nbsp;|&nbsp; 시점 회전: 마우스 드래그 &nbsp;|&nbsp; 대화/소개팅: 아바타 클릭
+      </div>
+    </div>
+
+    <div id="profile-card" class="profile-card">
+      <div class="profile-card-header">
+        <div>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <strong id="pc-name" style="font-size:16px;">닉네임</strong>
+            <span id="pc-mbti" style="font-size:11px; color:var(--neon-cyan); font-weight:700;">ENFP</span>
+          </div>
+          <div id="pc-status" style="font-size:11px; color:#4ade80; margin-top:2px;">💘 소개팅 가능</div>
+        </div>
+        <button id="pc-close" class="close-btn">✕</button>
+      </div>
+      <div id="pc-compat" class="compat-badge">✨ 나와의 대화 궁합 92%</div>
+      <p id="pc-bio" style="font-size:12.5px; color:#e2e8f0; line-height:1.4;"></p>
+      <div id="pc-tags" class="profile-tags"></div>
+      <div class="profile-actions">
+        <button id="pc-btn-approach" class="btn-secondary">📍 다가가기</button>
+        <button id="pc-btn-date" class="btn-primary">💌 1:1 소개팅 신청</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const socket = io();
+    let MY_ID = null;
+
+    const state = {
+      entered: false,
+      myProfile: {
+        name: '새벽감성', mbti: 'ENFP', bio: '편하게 대화 나눠요!',
+        color: '#00f0ff', tags: ['#소개팅환영'], datingOpen: true
+      },
+      activeChatTab: 'global',
+      matchedPartnerId: null,
+      selectedUserId: null,
+      pendingRequester: null,
+      unreadPrivate: 0,
+      musicPlaying: false,
+      keys: {}
+    };
+
+    const NPC_PROFILES = [
+      {
+        id: 'npc_minji', name: '민지', mbti: 'ENFP', color: '#ff3ea5',
+        bio: '집순이 탈출해서 온라인 클럽 놀러왔어요 ㅎㅎ',
+        tags: ['#소개팅환영', '#음악/디제잉'], datingOpen: true,
+        homePos: new THREE.Vector3(-2, 0, 1),
+        replies: [
+          '헉 안녕하세요! 아바타 컬러가 엄청 예쁘시네요 😊',
+          '저도 집에서 쉬다가 심심해서 들어왔어요!',
+          '혹시 평소에는 어떤 음악 자주 들으세요?',
+          '이야기 잘 통하네요! VIP 부스 가서 더 얘기할까요? 🥂'
+        ]
+      },
+      {
+        id: 'npc_jihoon', name: '지훈', mbti: 'INTJ', color: '#a855f7',
+        bio: '조용히 바(Bar)에서 칵테일 한잔 중입니다.',
+        tags: ['#칵테일/와인', '#MBTI토크'], datingOpen: true,
+        homePos: new THREE.Vector3(10, 0, -4),
+        replies: [
+          '반갑습니다. 여기 라운지 분위기가 꽤 괜찮죠?',
+          'MBTI 얘기 좋아하시는 편인가요?',
+          '실제 클럽은 시끄러워서 힘들던데 여긴 대화하기 딱 좋아요.'
+        ]
+      },
+      {
+        id: 'npc_seoyeon', name: '서연', mbti: 'ISFP', color: '#4ade80',
+        bio: '좋은 분 있으면 진지하게 알아가고 싶어요 ✨',
+        tags: ['#소개팅환영', '#게임/영화'], datingOpen: true,
+        homePos: new THREE.Vector3(-11, 0, -7),
+        replies: [
+          '안녕하세요! 먼저 말 걸어주셔서 감사해요 💛',
+          '요즘 재밌게 보신 영화나 드라마 있으신가요?'
+        ]
+      }
+    ];
+
+    const users = new Map();
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x050510);
+    scene.fog = new THREE.FogExp2(0x060614, 0.024);
+
+    const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 150);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0x8866cc, 0.75));
+    const pinkLight = new THREE.PointLight(0xff3ea5, 2.5, 35); pinkLight.position.set(-8, 7, -4); scene.add(pinkLight);
+    const cyanLight = new THREE.PointLight(0x00f0ff, 2.5, 35); cyanLight.position.set(8, 7, 4); scene.add(cyanLight);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(50, 50),
+      new THREE.MeshStandardMaterial({ color: 0x090916, roughness: 0.35, metalness: 0.65 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    scene.add(floor);
+
+    const gridHelper = new THREE.GridHelper(50, 50, 0xff3ea5, 0x1e1b4b);
+    gridHelper.position.y = 0.01;
+    scene.add(gridHelper);
+
+    const wallMat = new THREE.MeshBasicMaterial({ color: 0x1a1033, transparent: true, opacity: 0.55 });
+    const neonTrimMat = new THREE.MeshBasicMaterial({ color: 0xff3ea5 });
+    [{ x: 0, z: -20, w: 40, d: 0.4 }, { x: 0, z: 20, w: 40, d: 0.4 }, { x: -20, z: 0, w: 0.4, d: 40 }, { x: 20, z: 0, w: 0.4, d: 40 }].forEach(w => {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(w.w, 4, w.d), wallMat); wall.position.set(w.x, 2, w.z); scene.add(wall);
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(w.w, 0.12, w.d + 0.05), neonTrimMat); trim.position.set(w.x, 4, w.z); scene.add(trim);
+    });
+
+    const danceTiles = [];
+    const tilePalette = [0xff3ea5, 0x00f0ff, 0x9d4edd, 0x4ade80];
+    for (let x = -4; x <= 4; x += 2) {
+      for (let z = -3; z <= 5; z += 2) {
+        const tile = new THREE.Mesh(
+          new THREE.PlaneGeometry(1.82, 1.82),
+          new THREE.MeshBasicMaterial({ color: tilePalette[Math.floor(Math.random() * tilePalette.length)], transparent: true, opacity: 0.35 })
+        );
+        tile.rotation.x = -Math.PI / 2; tile.position.set(x, 0.03, z);
+        scene.add(tile); danceTiles.push(tile);
+      }
+    }
+
+    const djStage = new THREE.Mesh(new THREE.BoxGeometry(8, 1.1, 3.5), new THREE.MeshStandardMaterial({ color: 0x12122a, metalness: 0.7 }));
+    djStage.position.set(0, 0.55, -13); scene.add(djStage);
+    const djDeck = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.9, 1.1), new THREE.MeshStandardMaterial({ color: 0x1f1538, emissive: 0x3b0764 }));
+    djDeck.position.set(0, 1.5, -12.5); scene.add(djDeck);
+
+    const eqBars = [];
+    for (let i = -5; i <= 5; i++) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1, 0.3), new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xff3ea5 : 0x00f0ff }));
+      bar.position.set(i * 0.72, 2.2, -14.2); scene.add(bar); eqBars.push(bar);
+    }
+
+    const lasers = [];
+    for (let i = 0; i < 4; i++) {
+      const laser = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.03, 0.22, 24, 8, 1, true),
+        new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xff3ea5 : 0x00f0ff, transparent: true, opacity: 0.22, side: THREE.DoubleSide })
+      );
+      laser.position.set(-4.5 + i * 3, 6, -13); laser.rotation.x = Math.PI / 3;
+      scene.add(laser); lasers.push(laser);
+    }
+
+    const barCounter = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.2, 8), new THREE.MeshStandardMaterial({ color: 0x181832 }));
+    barCounter.position.set(13, 0.6, -4); scene.add(barCounter);
+    const barTop = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.1, 8.2), new THREE.MeshBasicMaterial({ color: 0x00f0ff }));
+    barTop.position.set(13, 1.22, -4); scene.add(barTop);
+
+    const vipZones = [
+      { name: '💘 VIP 소개팅 부스 A', x: -12, z: -8 },
+      { name: '💘 VIP 소개팅 부스 B', x: -12, z: 7 },
+      { name: '💘 VIP 소개팅 부스 C', x: 11, z: 9 }
+    ];
+    const floatingHearts = [];
+    vipZones.forEach(zone => {
+      const rug = new THREE.Mesh(new THREE.CircleGeometry(3.2, 32), new THREE.MeshBasicMaterial({ color: 0xff3ea5, transparent: true, opacity: 0.15 }));
+      rug.rotation.x = -Math.PI / 2; rug.position.set(zone.x, 0.02, zone.z); scene.add(rug);
+
+      const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 0.08, 24), new THREE.MeshStandardMaterial({ color: 0x1e1b4b, emissive: 0x581c87, emissiveIntensity: 0.6 }));
+      tableTop.position.set(zone.x, 0.88, zone.z); scene.add(tableTop);
+
+      [-1.9, 1.9].forEach(offsetZ => {
+        const sofa = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.65, 0.85), new THREE.MeshStandardMaterial({ color: 0x3b0764 }));
+        sofa.position.set(zone.x, 0.35, zone.z + offsetZ); scene.add(sofa);
+      });
+
+      const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.32), new THREE.MeshBasicMaterial({ color: 0xff3ea5, wireframe: true }));
+      orb.position.set(zone.x, 2.2, zone.z); scene.add(orb); floatingHearts.push(orb);
+    });
+
+    const avatarHitboxes = [];
+    function createAvatarMesh(profile) {
+      const group = new THREE.Group();
+      const colorVal = new THREE.Color(profile.color || '#00f0ff');
+
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.55, 0.68, 32),
+        new THREE.MeshBasicMaterial({ color: colorVal, side: THREE.DoubleSide, transparent: true, opacity: 0.8 })
+      );
+      ring.rotation.x = -Math.PI / 2; ring.position.y = 0.04; group.add(ring);
+
+      const body = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.42, 1.05, 16),
+        new THREE.MeshStandardMaterial({ color: 0x16162e, emissive: colorVal, emissiveIntensity: 0.35 })
+      );
+      body.position.y = 0.65; group.add(body);
+
+      const head = new THREE.Mesh(
+        new THREE.SphereGeometry(0.31, 20, 20),
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, emissive: colorVal, emissiveIntensity: 0.2 })
+      );
+      head.position.y = 1.48; group.add(head);
+
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.2), new THREE.MeshBasicMaterial({ color: colorVal }));
+      visor.position.set(0, 1.5, 0.24); group.add(visor);
+
+      const hitbox = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 2.1, 12), new THREE.MeshBasicMaterial({ visible: false }));
+      hitbox.position.y = 1.05; hitbox.userData.userId = profile.id;
+      group.add(hitbox); avatarHitboxes.push(hitbox);
+
+      scene.add(group);
+      return { group, hitbox };
+    }
+
+    const labelsLayer = document.getElementById('labels-layer');
+    function createLabelElement(profile, isMe, isNPC) {
+      const el = document.createElement('div');
+      el.className = 'avatar-label';
+      el.innerHTML = `
+        <div class="emote-slot"></div>
+        <div class="speech-slot"></div>
+        <div class="name-tag ${isMe ? 'me' : ''}">
+          <span class="dot ${isNPC ? 'npc' : ''}"></span>
+          <span>${escapeHtml(profile.name)} (${escapeHtml(profile.mbti)})</span>
+        </div>
+      `;
+      labelsLayer.appendChild(el);
+      return el;
+    }
+
+    const worldZones = [
+      { text: '🎧 DJ STAGE', pos: new THREE.Vector3(0, 3.6, -13) },
+      { text: '🍸 COCKTAIL BAR', pos: new THREE.Vector3(13, 2.5, -4) },
+      ...vipZones.map(z => ({ text: z.name, pos: new THREE.Vector3(z.x, 3.0, z.z) }))
+    ].map(z => {
+      const el = document.createElement('div'); el.className = 'zone-label'; el.textContent = z.text;
+      labelsLayer.appendChild(el); return { ...z, el };
+    });
+
+    function addOrUpdateUser(profile, pos = new THREE.Vector3(0, 0, 8), isNPC = false) {
+      if (users.has(profile.id)) {
+        const u = users.get(profile.id);
+        u.profile = profile;
+        renderUsersList();
+        return u;
+      }
+      const isMe = profile.id === MY_ID;
+      const { group, hitbox } = createAvatarMesh(profile);
+      group.position.copy(pos);
+      const labelEl = createLabelElement(profile, isMe, isNPC);
+
+      const userObj = {
+        profile, mesh: group, hitbox, labelEl,
+        targetPos: pos.clone(), targetRotY: 0,
+        isNPC, isMe, dancing: false, danceUntil: 0,
+        aiNextMove: Date.now() + Math.random() * 4000, replyIndex: 0
+      };
+      users.set(profile.id, userObj);
+      renderUsersList();
+      return userObj;
+    }
+
+    function removeUser(userId) {
+      const u = users.get(userId);
+      if (!u) return;
+      scene.remove(u.mesh);
+      const idx = avatarHitboxes.indexOf(u.hitbox);
+      if (idx > -1) avatarHitboxes.splice(idx, 1);
+      u.labelEl.remove();
+      users.delete(userId);
+      renderUsersList();
+    }
+
+    NPC_PROFILES.forEach(npc => addOrUpdateUser(npc, npc.homePos.clone(), true));
+
+    let camYaw = 0, camPitch = 0.42, camDist = 9.5;
+    let isDragging = false, dragDistance = 0, prevMouse = { x: 0, y: 0 };
+    const raycaster = new THREE.Raycaster(), mouseNDC = new THREE.Vector2();
+
+    renderer.domElement.addEventListener('pointerdown', e => {
+      isDragging = true; dragDistance = 0; prevMouse = { x: e.clientX, y: e.clientY };
+    });
+    window.addEventListener('pointermove', e => {
+      if (!isDragging) return;
+      const dx = e.clientX - prevMouse.x, dy = e.clientY - prevMouse.y;
+      dragDistance += Math.hypot(dx, dy);
+      camYaw -= dx * 0.006;
+      camPitch = Math.max(0.15, Math.min(1.15, camPitch + dy * 0.005));
+      prevMouse = { x: e.clientX, y: e.clientY };
+    });
+    window.addEventListener('pointerup', e => {
+      if (isDragging && dragDistance < 6 && state.entered) {
+        mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+        mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+        raycaster.setFromCamera(mouseNDC, camera);
+        const hits = raycaster.intersectObjects(avatarHitboxes);
+        if (hits.length > 0) {
+          const clickedId = hits[0].object.userData.userId;
+          if (clickedId !== MY_ID) openProfileCard(clickedId);
+        }
+      }
+      isDragging = false;
+    });
+    renderer.domElement.addEventListener('wheel', e => {
+      camDist = Math.max(4.5, Math.min(18, camDist + e.deltaY * 0.01));
+    });
+
+    window.addEventListener('keydown', e => {
+      if (document.activeElement.tagName === 'INPUT') return;
+      state.keys[e.key.toLowerCase()] = true;
+    });
+    window.addEventListener('keyup', e => { state.keys[e.key.toLowerCase()] = false; });
+
+    socket.on('connect', () => {
+      if (state.entered) {
+        socket.emit('joinClub', { profile: state.myProfile, pos: { x: 0, z: 8 }, rotY: 0 });
+      }
+    });
+
+    socket.on('initPlayers', ({ myId, players }) => {
+      MY_ID = myId;
+      state.myProfile.id = myId;
+      players.forEach(p => {
+        addOrUpdateUser(p.profile, new THREE.Vector3(p.pos.x, 0, p.pos.z), false);
+      });
+    });
+
+    socket.on('playerJoined', (p) => {
+      if (p.id === MY_ID) return;
+      addOrUpdateUser(p.profile, new THREE.Vector3(p.pos.x, 0, p.pos.z), false);
+      showToast(`✨ '${p.profile.name}'님이 클럽에 입장했습니다!`);
+      appendChatMessage('global', '', `👋 <b>${escapeHtml(p.profile.name)}</b>님이 입장했습니다.`, true);
+    });
+
+    socket.on('playerMoved', ({ id, pos, rotY }) => {
+      const u = users.get(id);
+      if (!u) return;
+      u.targetPos.set(pos.x, 0, pos.z);
+      u.targetRotY = rotY;
+    });
+
+    socket.on('playerStatusUpdated', ({ id, datingOpen }) => {
+      const u = users.get(id);
+      if (!u) return;
+      u.profile.datingOpen = datingOpen;
+      renderUsersList();
+    });
+
+    socket.on('globalChat', ({ fromId, fromName, text }) => {
+      appendChatMessage('global', fromName, text, false, false, fromId);
+      showSpeechBubble(fromId, text);
+    });
+
+    socket.on('emote', ({ id, emote }) => {
+      showEmote(id, emote);
+    });
+
+    socket.on('dateRequestReceived', ({ fromProfile }) => {
+      state.pendingRequester = fromProfile;
+      document.getElementById('req-desc').innerHTML =
+        `<b>${escapeHtml(fromProfile.name)} (${escapeHtml(fromProfile.mbti)})</b>님이<br/>1:1 소개팅 대화를 신청했습니다.<br/><small>"${escapeHtml(fromProfile.bio)}"</small>`;
+      document.getElementById('date-request-modal').style.display = 'flex';
+    });
+
+    socket.on('dateResponseResult', ({ accepted, partnerProfile }) => {
+      if (accepted) {
+        startPrivateMatch(partnerProfile);
+      } else {
+        showToast(`😅 ${partnerProfile.name}님이 지금은 대화가 어렵다고 하셨어요.`);
+      }
+    });
+
+    socket.on('privateChatReceived', ({ fromId, fromName, text }) => {
+      appendChatMessage('private', fromName, text, false, false, fromId);
+      showSpeechBubble(fromId, text);
+    });
+
+    socket.on('playerLeft', ({ id, name }) => {
+      removeUser(id);
+      if (state.matchedPartnerId === id) {
+        appendChatMessage('private', '', `⚠️ <b>${escapeHtml(name)}</b>님이 클럽을 떠났습니다.`, true);
+        state.matchedPartnerId = null;
+      }
+    });
+
+    function showToast(msg) {
+      const div = document.createElement('div');
+      div.className = 'toast'; div.textContent = msg;
+      document.getElementById('toast-container').appendChild(div);
+      setTimeout(() => div.remove(), 3500);
+    }
+
+    function showSpeechBubble(userId, text) {
+      const u = users.get(userId); if (!u) return;
+      const slot = u.labelEl.querySelector('.speech-slot');
+      slot.innerHTML = `<div class="speech-bubble">${escapeHtml(text)}</div>`;
+      clearTimeout(u.speechTimer);
+      u.speechTimer = setTimeout(() => { slot.innerHTML = ''; }, 4500);
+    }
+
+    function showEmote(userId, emoji) {
+      const u = users.get(userId); if (!u) return;
+      if (emoji === '💃') { u.dancing = true; u.danceUntil = Date.now() + 4500; }
+      const slot = u.labelEl.querySelector('.emote-slot');
+      slot.innerHTML = `<div class="emote-bubble">${emoji}</div>`;
+      clearTimeout(u.emoteTimer);
+      u.emoteTimer = setTimeout(() => { slot.innerHTML = ''; }, 1800);
+    }
+
+    function appendChatMessage(tab, senderName, text, isSystem = false, isMe = false, senderId = null) {
+      const box = document.getElementById(tab === 'global' ? 'chat-messages-global' : 'chat-messages-private');
+      const div = document.createElement('div');
+      div.className = 'msg-item';
+      if (isSystem) {
+        div.innerHTML = `<div class="msg-system">${text}</div>`;
+      } else {
+        div.innerHTML = `<span class="msg-sender ${isMe ? 'me' : ''}">${escapeHtml(senderName)}:</span><span>${escapeHtml(text)}</span>`;
+        if (!isMe && senderId) div.querySelector('.msg-sender').onclick = () => openProfileCard(senderId);
+      }
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+
+      if (tab === 'private' && state.activeChatTab !== 'private') {
+        state.unreadPrivate++;
+        const badge = document.getElementById('private-badge');
+        badge.textContent = state.unreadPrivate;
+        badge.style.display = 'inline-block';
+      }
+    }
+
+    function renderUsersList() {
+      const list = document.getElementById('users-list');
+      list.innerHTML = '';
+      let realCount = 0;
+      users.forEach(u => {
+        if (!u.isNPC) realCount++;
+        if (u.isMe) return;
+        const row = document.createElement('div');
+        row.className = 'user-row';
+        row.innerHTML = `
+          <div class="user-row-left">
+            <div class="user-avatar-dot" style="background:${u.profile.color};">${escapeHtml(u.profile.name[0])}</div>
+            <div class="user-meta">
+              <span class="user-name">
+                ${escapeHtml(u.profile.name)} <small style="color:var(--neon-cyan)">${escapeHtml(u.profile.mbti)}</small>
+                ${!u.isNPC ? '<span class="tag-live">LIVE</span>' : ''}
+              </span>
+              <span class="user-sub">${u.isNPC ? 'AI 라운지 멤버' : '실시간 접속자'}</span>
+            </div>
+          </div>
+          ${u.profile.datingOpen ? '<span class="tag-dating">💘 소개팅</span>' : ''}
+        `;
+        row.onclick = () => openProfileCard(u.profile.id);
+        list.appendChild(row);
+      });
+      document.getElementById('online-count').textContent = `실시간 ${realCount}명 (+AI ${NPC_PROFILES.length}명)`;
+    }
+
+    function openProfileCard(userId) {
+      const u = users.get(userId); if (!u) return;
+      state.selectedUserId = userId;
+      const p = u.profile;
+      document.getElementById('pc-name').textContent = p.name;
+      document.getElementById('pc-mbti').textContent = p.mbti;
+      document.getElementById('pc-status').textContent = p.datingOpen ? '💘 1:1 소개팅 대기중' : '🎵 클럽 분위기 즐기는 중';
+      document.getElementById('pc-status').style.color = p.datingOpen ? '#4ade80' : '#94a3b8';
+
+      const compatScore = 78 + ((p.name.charCodeAt(0) + state.myProfile.mbti.charCodeAt(0)) % 21);
+      document.getElementById('pc-compat').textContent = `✨ 나와의 대화 궁합 ${compatScore}%`;
+      document.getElementById('pc-bio').textContent = p.bio || '반갑습니다!';
+      document.getElementById('pc-tags').innerHTML = (p.tags || []).map(t => `<span class="profile-tag">${escapeHtml(t)}</span>`).join('');
+      document.getElementById('profile-card').style.display = 'block';
+    }
+
+    document.getElementById('pc-close').onclick = () => { document.getElementById('profile-card').style.display = 'none'; };
+
+    document.getElementById('pc-btn-approach').onclick = () => {
+      const target = users.get(state.selectedUserId), me = users.get(MY_ID);
+      if (!target || !me) return;
+      me.mesh.position.copy(target.mesh.position).add(new THREE.Vector3(1.4, 0, 1.4));
+      socket.emit('move', { pos: { x: me.mesh.position.x, z: me.mesh.position.z }, rotY: me.mesh.rotation.y });
+      showToast(`📍 ${target.profile.name}님 근처로 이동했습니다.`);
+    };
+
+    document.getElementById('pc-btn-date').onclick = () => {
+      const target = users.get(state.selectedUserId); if (!target) return;
+      if (target.isNPC) {
+        startPrivateMatch(target.profile);
+        setTimeout(() => {
+          const msg = target.profile.replies[0];
+          appendChatMessage('private', target.profile.name, msg, false, false, target.profile.id);
+          showSpeechBubble(target.profile.id, msg);
+        }, 800);
+      } else {
+        socket.emit('dateRequest', { toId: target.profile.id });
+        showToast(`💌 ${target.profile.name}님에게 1:1 소개팅 요청을 보냈습니다!`);
+      }
+      document.getElementById('profile-card').style.display = 'none';
+    };
+
+    document.getElementById('req-accept').onclick = () => {
+      if (!state.pendingRequester) return;
+      socket.emit('dateResponse', { toId: state.pendingRequester.id, accepted: true });
+      startPrivateMatch(state.pendingRequester);
+      state.pendingRequester = null;
+      document.getElementById('date-request-modal').style.display = 'none';
+    };
+
+    document.getElementById('req-decline').onclick = () => {
+      if (state.pendingRequester) {
+        socket.emit('dateResponse', { toId: state.pendingRequester.id, accepted: false });
+        state.pendingRequester = null;
+      }
+      document.getElementById('date-request-modal').style.display = 'none';
+    };
+
+    function startPrivateMatch(partnerProfile) {
+      state.matchedPartnerId = partnerProfile.id;
+      document.getElementById('chat-messages-private').innerHTML = '';
+      appendChatMessage('private', '', `💘 <b>${escapeHtml(partnerProfile.name)}</b>님과 1:1 소개팅 대화가 연결되었습니다!`, true);
+      switchChatTab('private');
+      showToast(`🎉 ${partnerProfile.name}님과 매칭 성공!`);
+    }
+
+    document.querySelectorAll('.chat-tab').forEach(btn => { btn.onclick = () => switchChatTab(btn.dataset.tab); });
+    function switchChatTab(tab) {
+      state.activeChatTab = tab;
+      document.querySelectorAll('.chat-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+      document.getElementById('chat-messages-global').style.display = tab === 'global' ? 'flex' : 'none';
+      document.getElementById('chat-messages-private').style.display = tab === 'private' ? 'flex' : 'none';
+      document.getElementById('chat-input').placeholder = tab === 'global' ? '전체 채팅에 말 걸기...' : '1:1 상대에게 메시지 보내기...';
+      if (tab === 'private') {
+        state.unreadPrivate = 0;
+        document.getElementById('private-badge').style.display = 'none';
+      }
+    }
+
+    function sendChat() {
+      const input = document.getElementById('chat-input');
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+
+      if (state.activeChatTab === 'global') {
+        appendChatMessage('global', state.myProfile.name, text, false, true);
+        showSpeechBubble(MY_ID, text);
+        socket.emit('globalChat', { text });
+      } else {
+        if (!state.matchedPartnerId) {
+          showToast('먼저 아바타를 클릭해 1:1 소개팅을 신청해보세요!');
+          return;
+        }
+        const partner = users.get(state.matchedPartnerId);
+        appendChatMessage('private', state.myProfile.name, text, false, true);
+        if (partner && partner.isNPC) {
+          setTimeout(() => {
+            partner.replyIndex = (partner.replyIndex + 1) % partner.profile.replies.length;
+            const reply = partner.profile.replies[partner.replyIndex];
+            appendChatMessage('private', partner.profile.name, reply, false, false, partner.profile.id);
+            showSpeechBubble(partner.profile.id, reply);
+          }, 900);
+        } else {
+          socket.emit('privateChat', { toId: state.matchedPartnerId, text });
+        }
+      }
+    }
+
+    document.getElementById('btn-send-chat').onclick = sendChat;
+    document.getElementById('chat-input').addEventListener('keydown', e => { if (e.key === 'Enter') sendChat(); });
+    document.querySelectorAll('.ice-chip').forEach(c => { c.onclick = () => { document.getElementById('chat-input').value = c.textContent; sendChat(); }; });
+    document.querySelectorAll('.emote-btn').forEach(b => {
+      b.onclick = () => {
+        showEmote(MY_ID, b.dataset.emote);
+        socket.emit('emote', { emote: b.dataset.emote });
+      };
+    });
+
+    document.getElementById('btn-dating-mode').onclick = function() {
+      state.myProfile.datingOpen = !state.myProfile.datingOpen;
+      this.classList.toggle('active', state.myProfile.datingOpen);
+      this.textContent = state.myProfile.datingOpen ? '💘 소개팅 대기 ON' : '🎵 소개팅 대기 OFF';
+      socket.emit('updateStatus', { datingOpen: state.myProfile.datingOpen });
+    };
+
+    document.getElementById('btn-tp-vip').onclick = () => {
+      const me = users.get(MY_ID); if (!me) return;
+      const vip = vipZones[Math.floor(Math.random() * vipZones.length)];
+      me.mesh.position.set(vip.x, 0, vip.z + 1.8);
+      socket.emit('move', { pos: { x: me.mesh.position.x, z: me.mesh.position.z }, rotY: me.mesh.rotation.y });
+      showToast(`🥂 ${vip.name}로 이동했습니다.`);
+    };
+
+    let audioCtx = null, musicInterval = null;
+    document.getElementById('btn-music').onclick = function() {
+      if (!state.musicPlaying) {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        let step = 0;
+        const notes = [55, 55, 65.41, 73.42];
+        musicInterval = setInterval(() => {
+          const now = audioCtx.currentTime;
+          const ko = audioCtx.createOscillator(), kg = audioCtx.createGain();
+          ko.frequency.setValueAtTime(120, now); ko.frequency.exponentialRampToValueAtTime(38, now + 0.14);
+          kg.gain.setValueAtTime(0.25, now); kg.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+          ko.connect(kg).connect(audioCtx.destination); ko.start(now); ko.stop(now + 0.26);
+          if (step % 2 === 1) {
+            const so = audioCtx.createOscillator(), sg = audioCtx.createGain();
+            so.type = 'triangle'; so.frequency.setValueAtTime(notes[Math.floor(step / 4) % notes.length] * 2, now);
+            sg.gain.setValueAtTime(0.08, now); sg.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+            so.connect(sg).connect(audioCtx.destination); so.start(now); so.stop(now + 0.36);
+          }
+          step++;
+        }, 480);
+        state.musicPlaying = true; this.classList.add('active'); this.textContent = '🎵 클럽 사운드 ON';
+      } else {
+        clearInterval(musicInterval); state.musicPlaying = false;
+        this.classList.remove('active'); this.textContent = '🎵 클럽 사운드 OFF';
+      }
+    };
+
+    let selectedColor = '#00f0ff';
+    document.querySelectorAll('.color-swatch').forEach(sw => {
+      sw.onclick = () => {
+        document.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('selected'));
+        sw.classList.add('selected'); selectedColor = sw.dataset.color;
+      };
+    });
+    document.querySelectorAll('.interest-chip').forEach(chip => {
+      chip.onclick = () => {
+        if (!chip.classList.contains('selected') && document.querySelectorAll('.interest-chip.selected').length >= 3) return;
+        chip.classList.toggle('selected');
+      };
+    });
+
+    document.getElementById('btn-enter-club').onclick = () => {
+      const nick = document.getElementById('input-nickname').value.trim() || '밤하늘_' + Math.floor(Math.random() * 90 + 10);
+      state.myProfile = {
+        name: nick,
+        mbti: document.getElementById('input-mbti').value,
+        bio: document.getElementById('input-bio').value.trim() || '편하게 대화 나눠요!',
+        color: selectedColor,
+        tags: Array.from(document.querySelectorAll('.interest-chip.selected')).map(c => c.textContent),
+        datingOpen: true
+      };
+
+      document.getElementById('entry-modal').style.display = 'none';
+      document.getElementById('hud').style.display = 'block';
+      state.entered = true;
+
+      socket.emit('joinClub', { profile: state.myProfile, pos: { x: 0, z: 8 }, rotY: 0 });
+      appendChatMessage('global', '', `🎉 <b>${escapeHtml(nick)}</b>님이 NEON LOUNGE 3D에 입장했습니다!`, true);
+    };
+
+    const clock = new THREE.Clock(), projVec = new THREE.Vector3();
+    let lastEmitMove = 0;
+
+    function projectToScreen(pos3D, el) {
+      projVec.copy(pos3D).project(camera);
+      if (projVec.z > 1) { el.style.display = 'none'; return; }
+      el.style.display = 'flex';
+      el.style.left = `${(projVec.x * 0.5 + 0.5) * window.innerWidth}px`;
+      el.style.top = `${(-projVec.y * 0.5 + 0.5) * window.innerHeight}px`;
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.1), t = clock.getElapsedTime(), now = Date.now();
+
+      eqBars.forEach((b, i) => { b.scale.y = 0.6 + Math.abs(Math.sin(t * 5 + i * 0.7)) * 2.8; });
+      lasers.forEach((l, i) => { l.rotation.z = Math.sin(t * 1.3 + i) * 0.65; });
+      floatingHearts.forEach((o, i) => { o.rotation.y = t + i; o.position.y = 2.1 + Math.sin(t * 2 + i) * 0.18; });
+      if (Math.floor(t * 2) !== Math.floor((t - dt) * 2)) {
+        danceTiles.forEach(tile => { tile.material.opacity = 0.15 + Math.random() * 0.45; });
+      }
+
+      const me = MY_ID ? users.get(MY_ID) : null;
+      if (me && state.entered) {
+        let mx = 0, mz = 0;
+        if (state.keys['w'] || state.keys['arrowup']) mz -= 1;
+        if (state.keys['s'] || state.keys['arrowdown']) mz += 1;
+        if (state.keys['a'] || state.keys['arrowleft']) mx -= 1;
+        if (state.keys['d'] || state.keys['arrowright']) mx += 1;
+
+        if (mx !== 0 || mz !== 0) {
+          const forward = new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw));
+          const right = new THREE.Vector3(Math.cos(camYaw), 0, -Math.sin(camYaw));
+          const dir = new THREE.Vector3().addScaledVector(forward, -mz).addScaledVector(right, mx).normalize();
+
+          me.mesh.position.addScaledVector(dir, 6.8 * dt);
+          me.mesh.position.x = Math.max(-18.5, Math.min(18.5, me.mesh.position.x));
+          me.mesh.position.z = Math.max(-18.5, Math.min(18.5, me.mesh.position.z));
+          me.mesh.rotation.y = Math.atan2(dir.x, dir.z);
+
+          if (now - lastEmitMove > 50) {
+            socket.emit('move', { pos: { x: me.mesh.position.x, z: me.mesh.position.z }, rotY: me.mesh.rotation.y });
+            lastEmitMove = now;
+          }
+        }
+
+        camera.position.lerp(new THREE.Vector3(
+          me.mesh.position.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist,
+          me.mesh.position.y + 1.5 + Math.sin(camPitch) * camDist,
+          me.mesh.position.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist
+        ), 0.15);
+        camera.lookAt(me.mesh.position.x, me.mesh.position.y + 1.35, me.mesh.position.z);
+      } else {
+        camera.position.set(Math.sin(t * 0.25) * 18, 9, Math.cos(t * 0.25) * 18);
+        camera.lookAt(0, 1, -2);
+      }
+
+      users.forEach(u => {
+        if (!u.isMe) {
+          if (u.isNPC && now > u.aiNextMove) {
+            u.aiNextMove = now + 3500 + Math.random() * 5000;
+            u.targetPos.set(u.profile.homePos.x + (Math.random() - 0.5) * 5, 0, u.profile.homePos.z + (Math.random() - 0.5) * 5);
+          }
+          if (u.isNPC) {
+            const dist = u.mesh.position.distanceTo(u.targetPos);
+            if (dist > 0.08) {
+              const step = new THREE.Vector3().subVectors(u.targetPos, u.mesh.position).normalize();
+              u.mesh.position.addScaledVector(step, Math.min(dist, 2.5 * dt));
+              u.mesh.rotation.y = Math.atan2(step.x, step.z);
+            }
+          } else {
+            u.mesh.position.lerp(u.targetPos, 0.22);
+            u.mesh.rotation.y = u.targetRotY;
+          }
+        }
+
+        if (u.dancing && now < u.danceUntil) {
+          u.mesh.position.y = Math.abs(Math.sin(t * 10)) * 0.35;
+          u.mesh.rotation.y += dt * 4;
+        } else {
+          u.dancing = false;
+          u.mesh.position.y = Math.sin(t * 3 + u.mesh.position.x) * 0.03;
+        }
+
+        if (state.entered) projectToScreen(new THREE.Vector3(u.mesh.position.x, u.mesh.position.y + 2.15, u.mesh.position.z), u.labelEl);
+        else u.labelEl.style.display = 'none';
+      });
+
+      worldZones.forEach(z => {
+        if (state.entered) projectToScreen(z.pos, z.el);
+        else z.el.style.display = 'none';
+      });
+
+      renderer.render(scene, camera);
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+  </script>
+</body>
+</html>
